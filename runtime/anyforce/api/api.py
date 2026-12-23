@@ -21,6 +21,7 @@ from fastapi import (
     BackgroundTasks,
     Body,
     Depends,
+    HTTPException,
     Path,
     Query,
     Request,
@@ -350,14 +351,27 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
         user: UserModel,
         request: Request,
         q: QuerySet[Model],
-        kv: dict[str, Any] | list[dict[str, Any]],
+        kv: object,
     ) -> tuple[QuerySet[Model], Q]:
         qs: list[Q] = []
         if isinstance(kv, list):
-            for child in kv:
-                q, child_q = await self.translate_kv_condition(user, request, q, child)
+            for child in cast(list[object], kv):
+                if not isinstance(child, dict):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={"errors": ["筛选条件数组的元素必须为对象"]},
+                    )
+                q, child_q = await self.translate_kv_condition(
+                    user, request, q, cast(dict[str, object], child)
+                )
                 qs.append(child_q)
             return q, Q(*qs, join_type=Q.AND)
+
+        if not isinstance(kv, dict):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"errors": ["筛选条件必须为对象或对象数组"]},
+            )
 
         join_infos: dict[str, tuple[str, bool]] = {
             ".and": (Q.AND, False),
@@ -367,12 +381,10 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
         }
 
         q_kwargs: dict[str, Any] = {}
-        for k, v in kv.items():
+        for k, v in cast(dict[str, object], kv).items():
             child_join_type, child_reverse = join_infos.get(k, ("", False))
             if child_join_type:
-                q, iq = await self.translate_kv_condition(
-                    user, request, q, self._validate_kv_condition(v)
-                )
+                q, iq = await self.translate_kv_condition(user, request, q, v)
                 iq.join_type = child_join_type
                 if child_reverse:
                     iq = ~iq
@@ -399,16 +411,6 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
             join_type=Q.AND,
         )
         return q, kv_q
-
-    @staticmethod
-    def _validate_kv_condition(kv: object) -> dict[str, Any] | list[dict[str, Any]]:
-        if isinstance(kv, dict):
-            return cast(dict[str, Any], kv)
-        if isinstance(kv, list) and all(
-            isinstance(child, dict) for child in cast(list[object], kv)
-        ):
-            return cast(list[dict[str, Any]], kv)
-        raise ValidationError("筛选条件必须为对象或对象数组")
 
     @classmethod
     def parse_condition_value(cls, v: Any) -> Any:
@@ -593,7 +595,7 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
                 # https://tortoise-orm.readthedocs.io/en/latest/query.html
                 if condition:
                     for raw in condition:
-                        kv = self._validate_kv_condition(orjson.loads(raw))
+                        kv = orjson.loads(raw)
                         q, iq = await self.translate_kv_condition(
                             current_user, request, q, kv
                         )
