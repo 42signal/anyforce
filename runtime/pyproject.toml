@@ -1,6 +1,6 @@
 [project]
 name = "anyforce"
-version = "0.48.10"
+version = "0.48.11"
 description = ""
 authors = [
     {name = "exherb", email = "i@4leaf.me"},
