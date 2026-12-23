@@ -31,9 +31,11 @@ from pydantic import create_model
 from pypika_tortoise.functions import Count
 from pypika_tortoise.terms import Field as pikaField
 from pypika_tortoise.terms import Term
-from tortoise.expressions import Function, Q, RawSQL
+from tortoise.exceptions import ValidationError
+from tortoise.expressions import Function, Q, RawSQL, ResolveContext
 from tortoise.fields.base import Field
 from tortoise.models import MetaInfo
+from tortoise.query_utils import QueryModifier
 from tortoise.queryset import CountQuery, QuerySet
 
 from ..model import BaseModel
@@ -496,6 +498,9 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
 
         if self.enable_get:
             help = """支持采用 `condition=...&condition=...` 传入多个, 使用 JSON 序列化
+
+筛选参数未知、筛选值类型错误或数值溢出时返回 HTTP 400。
+
 [查询语法参考](https://tortoise-orm.readthedocs.io/en/latest/query.html#filtering)
 
 ###### 简单查询
@@ -586,7 +591,7 @@ class API(Generic[UserModel, Model, CreateForm, UpdateForm]):
                         q, iq = await self.translate_kv_condition(
                             current_user, request, q, kv
                         )
-                        q = q.filter(iq)
+                        q = q.filter(SafeQ(iq))
 
                 summary: Model | None = None
                 include_summary = self.enable_summary and include_summary
@@ -825,6 +830,15 @@ class PublicAPI(API[str, Model, CreateForm, UpdateForm]):
             enable_delete=enable_delete,
             enable_get=enable_get,
         )
+
+
+class SafeQ(Q):
+    # Tortoise converts filter values lazily when building SQL.
+    def resolve(self, resolve_context: ResolveContext) -> QueryModifier:
+        try:
+            return super().resolve(resolve_context)
+        except (TypeError, OverflowError) as exc:
+            raise ValidationError("筛选值无效", str(exc)) from exc
 
 
 class DistinctCountQuery(CountQuery):
