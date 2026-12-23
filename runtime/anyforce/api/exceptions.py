@@ -153,6 +153,11 @@ def translate_validate_error(e: ValidationError | list[ValidationError]):
 def translate_orm_error(
     e: exceptions.BaseORMException,
 ) -> tuple[int, list[str]]:
+    if isinstance(e, exceptions.FieldError):
+        messages = ["字段无效"]
+        if message := str(e):
+            messages.append(message)
+        return status.HTTP_400_BAD_REQUEST, messages
     if isinstance(e, exceptions.IntegrityError):
         status_code = status.HTTP_400_BAD_REQUEST
         args: list[str] = []
