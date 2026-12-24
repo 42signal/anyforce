@@ -1,15 +1,16 @@
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlencode, urljoin
 
 import aiohttp
 import orjson
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, status
 from starlette.responses import RedirectResponse
 
 from ..exceptions import HTTPUnAuthorizedError
 
 
-class OAuth2(object):
+class OAuth2:
     def __init__(
         self,
         base_url: str,
@@ -23,8 +24,8 @@ class OAuth2(object):
         self.client_secret = client_secret
         self.scheme = scheme
 
-    def join(self, path: str, q: dict[str, str] = {}):
-        return f"{urljoin(self.base_url, path)}?{urlencode(q)}"
+    def join(self, path: str, q: dict[str, str] | None = None):
+        return f"{urljoin(self.base_url, path)}?{urlencode(q or {})}"
 
     def redirect_url(self, request: Request, redirect_uri: str):
         base = str(
@@ -44,29 +45,44 @@ class OAuth2(object):
             },
         )
 
-    async def auth(self, code: str, redirect_uri: str):
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
+    async def auth(self, code: str, redirect_uri: str) -> tuple[str, str]:
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(
                 self.join("token"),
                 data=aiohttp.FormData(
                     {
-                        "client_id": "dashboard",
-                        "client_secret": "f1ace9da-0d6a-4532-938d-8c8ea7730487",
+                        "client_id": self.client_id,
+                        "client_secret": self.client_secret,
                         "grant_type": "authorization_code",
                         "code": code,
                         "redirect_uri": redirect_uri,
                     }
                 ),
-            ) as response:
-                r = await response.json(loads=orjson.loads)
-                return r["access_token"], r["id_token"]
+            ) as response,
+        ):
+            if response.status >= 500:
+                raise HTTPException(
+                    status.HTTP_502_BAD_GATEWAY,
+                    detail={"errors": "认证服务暂不可用"},
+                )
+            if not 200 <= response.status < 300:
+                raise HTTPUnAuthorizedError
+            try:
+                payload = await response.json(loads=orjson.loads)
+            except (aiohttp.ContentTypeError, orjson.JSONDecodeError) as error:
+                raise HTTPUnAuthorizedError from error
+
+            return payload["access_token"], payload["id_token"]
 
     async def userinfo(self, token: str):
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(
                 self.join("userinfo"), headers={"Authorization": f"Bearer {token}"}
-            ) as response:
-                return await response.json(loads=orjson.loads)
+            ) as response,
+        ):
+            return await response.json(loads=orjson.loads)
 
     def bind(
         self,
