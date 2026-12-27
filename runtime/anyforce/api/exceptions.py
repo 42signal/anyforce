@@ -181,6 +181,15 @@ def translate_orm_error(
         return status_code, args
     if isinstance(e, exceptions.ValidationError):
         return status.HTTP_400_BAD_REQUEST, [str(args) for args in e.args]
+    if isinstance(e, exceptions.OperationalError) and e.args:
+        # Tortoise wraps the original MySQL driver exception as its first argument.
+        driver_error = e.args[0]
+        if isinstance(driver_error, Exception) and driver_error.args:
+            message = driver_error.args[-1]
+            if isinstance(message, str) and message.startswith(
+                "Incorrect DATETIME value:"
+            ):
+                return status.HTTP_400_BAD_REQUEST, ["筛选值无效", "时间格式无效"]
     if isinstance(e, exceptions.DoesNotExist):
         return status.HTTP_404_NOT_FOUND, ["不存在"]
     raise e
