@@ -134,7 +134,7 @@ wheels = [
 
 [[package]]
 name = "anyforce"
-version = "0.48.15"
+version = "0.48.16"
 source = { virtual = "." }
 dependencies = [
     { name = "aiohttp", extra = ["speedups"] },
