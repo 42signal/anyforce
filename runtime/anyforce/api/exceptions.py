@@ -1,5 +1,5 @@
 import re
-from typing import Any, Match, cast
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError, ValidationException
@@ -166,7 +166,7 @@ def translate_orm_error(
                 ".*Duplicate entry '(.+)' for key.*",
                 "UNIQUE constraint failed: .*",
             ]
-            matched: Match[str] | None = None
+            matched: re.Match[str] | None = None
             for regexp in regexps:
                 matched = re.match(regexp, str(arg))
                 if matched:
@@ -182,6 +182,14 @@ def translate_orm_error(
     if isinstance(e, exceptions.ValidationError):
         return status.HTTP_400_BAD_REQUEST, [str(args) for args in e.args]
     if isinstance(e, exceptions.OperationalError) and e.args:
+        if isinstance(e.args[0], str) and (
+            missing_relation := re.fullmatch(
+                r"relation (\w+) for \w+ not found", e.args[0]
+            )
+        ):
+            return status.HTTP_400_BAD_REQUEST, [
+                f"{missing_relation[1]} 字段已经删除请更新前端版本"
+            ]
         # Tortoise wraps the original MySQL driver exception as its first argument.
         driver_error = e.args[0]
         if isinstance(driver_error, Exception) and driver_error.args:
@@ -202,7 +210,7 @@ def handlers():
             (r"invalid literal for int\(\) with base 10: '(.+)'", "{0} 不是有效的整数"),
             ("could not convert string to float: '(.+)'", "{0} 不是有效的浮点数"),
         ]
-        matched: Match[str] | None = None
+        matched: re.Match[str] | None = None
         for regexp, msg_template in regexps:
             matched = re.match(regexp, msg)
             if matched:
