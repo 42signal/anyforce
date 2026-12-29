@@ -194,6 +194,18 @@ def translate_orm_error(
         driver_error = e.args[0]
         if isinstance(driver_error, Exception) and driver_error.args:
             message = driver_error.args[-1]
+            if (
+                driver_error.args[0] == 1054
+                and isinstance(message, str)
+                and (
+                    missing_column := re.fullmatch(
+                        r"Unknown column '([^']+)' in 'field list'", message
+                    )
+                )
+            ):
+                return status.HTTP_400_BAD_REQUEST, [
+                    f"{missing_column[1]} 字段已经删除请更新前端版本"
+                ]
             if isinstance(message, str) and message.startswith(
                 "Incorrect DATETIME value:"
             ):
